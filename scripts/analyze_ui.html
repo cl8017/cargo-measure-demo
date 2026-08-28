@@ -1,0 +1,344 @@
+<!DOCTYPE html>
+<html lang="zh">
+<head>
+<meta charset="UTF-8">
+<title>点云货物尺寸测量 · 大港堆场</title>
+<style>
+*{box-sizing:border-box;margin:0;padding:0}
+html,body{height:100%;background:#0d1117;color:#e6edf3;font-family:"Microsoft YaHei",-apple-system,sans-serif;overflow:hidden}
+#wrap{display:flex;height:100vh}
+/* ===== 左侧控制面板 ===== */
+#side{width:340px;min-width:340px;background:#161b22;border-right:1px solid #30363d;display:flex;flex-direction:column;overflow-y:auto;padding:18px}
+#side h1{font-size:17px;color:#58a6ff;margin-bottom:4px}
+#side .sub{font-size:12px;color:#8b949e;margin-bottom:16px}
+.sect{margin-bottom:18px}
+.sect h3{font-size:13px;color:#c9d1d9;margin-bottom:8px;border-left:3px solid #58a6ff;padding-left:8px}
+.preset-btn{display:block;width:100%;text-align:left;padding:10px 12px;margin-bottom:8px;background:#21262d;border:1px solid #30363d;border-radius:8px;color:#e6edf3;font-size:13px;cursor:pointer;transition:all .15s}
+.preset-btn:hover{border-color:#58a6ff;background:#1f2630}
+.preset-btn.active{border-color:#58a6ff;background:#1f3d5c;box-shadow:0 0 0 1px #58a6ff}
+.preset-btn .pname{font-weight:600}
+.preset-btn .ppath{font-size:11px;color:#8b949e;margin-top:3px;word-break:break-all}
+label{font-size:12px;color:#8b949e;display:block;margin-bottom:4px}
+#pathInput{width:100%;padding:9px 10px;background:#0d1117;border:1px solid #30363d;border-radius:6px;color:#e6edf3;font-size:12px;margin-bottom:6px;font-family:Consolas,monospace}
+#pathInput:focus{outline:none;border-color:#58a6ff}
+.btn-main{width:100%;padding:12px;background:#238636;border:none;border-radius:8px;color:#fff;font-size:14px;font-weight:600;cursor:pointer;margin-top:6px;transition:all .15s}
+.btn-main:hover{background:#2ea043}
+.btn-main:disabled{background:#30363d;color:#8b949e;cursor:not-allowed}
+.btn-main.busy{background:#1f6feb}
+#status{margin-top:12px;font-size:12px;color:#8b949e;white-space:pre-wrap;line-height:1.6;max-height:180px;overflow-y:auto;background:#0d1117;border:1px solid #30363d;border-radius:6px;padding:8px 10px;display:none}
+#status.show{display:block}
+#log{margin-top:12px;font-size:11px;color:#6e7681;white-space:pre-wrap;line-height:1.5;max-height:140px;overflow-y:auto;background:#0d1117;border:1px solid #30363d;border-radius:6px;padding:8px 10px;display:none;font-family:Consolas,monospace}
+#log.show{display:block}
+/* ===== 右侧结果区 ===== */
+#main{flex:1;position:relative;display:flex;flex-direction:column}
+#viewer{flex:1;position:relative}
+#viewer canvas{width:100%;height:100%;display:block}
+#results{position:absolute;top:12px;right:12px;background:rgba(22,27,34,.94);border:1px solid #30363d;border-radius:10px;padding:12px 16px;max-width:420px;max-height:70vh;overflow-y:auto;display:none;z-index:20}
+#results.show{display:block}
+#results h2{font-size:14px;color:#58a6ff;margin-bottom:8px}
+table{width:100%;border-collapse:collapse;font-size:12px}
+th,td{padding:5px 8px;text-align:left;border-bottom:1px solid #21262d}
+th{color:#8b949e;font-weight:500}
+td.num{font-variant-numeric:tabular-nums}
+td.pcell{font-weight:600;color:#58a6ff;white-space:nowrap}
+tr.piece td:first-child{font-weight:600}
+#legend{position:absolute;bottom:12px;left:12px;background:rgba(22,27,34,.9);border:1px solid #30363d;border-radius:8px;padding:10px 14px;font-size:12px;color:#8b949e;z-index:15;display:none}
+#legend.show{display:block}
+#legend .item{display:flex;align-items:center;gap:8px;margin:3px 0;color:#c9d1d9}
+#legend .sw{width:12px;height:12px;border-radius:3px}
+#hint{position:absolute;bottom:12px;right:12px;color:#6e7681;font-size:11px;z-index:15;background:rgba(22,27,34,.8);padding:6px 10px;border-radius:6px;display:none}
+#hint.show{display:block}
+#hud{position:absolute;top:12px;left:12px;background:rgba(22,27,34,.94);border:1px solid #30363d;border-radius:10px;padding:12px 16px;font-size:13px;z-index:20;display:none;max-width:340px}
+#hud.show{display:block}
+#hud h2{font-size:14px;color:#58a6ff;margin-bottom:6px}
+#hud .kpi{font-size:12px;color:#c9d1d9;line-height:1.8}
+#hud .kpi b{color:#e6edf3}
+#empty{position:absolute;inset:0;display:flex;align-items:center;justify-content:center;color:#484f58;font-size:15px;flex-direction:column;gap:10px;z-index:5}
+#empty .icon{font-size:40px;opacity:.5}
+</style>
+</head>
+<body>
+<div id="wrap">
+  <!-- 左侧面板 -->
+  <div id="side">
+    <h1>📦 点云货物尺寸测量</h1>
+    <div class="sub">大港分公司 · 件杂货堆场 · 装船配载原型</div>
+
+    <div class="sect">
+      <h3>场景选择</h3>
+      <div id="presets"></div>
+    </div>
+
+    <div class="sect">
+      <h3>或输入点云文件路径</h3>
+      <label for="pathInput">支持 .las / .laz 文件</label>
+      <input id="pathInput" type="text" placeholder="C:\path\to\xxx.las" spellcheck="false">
+    </div>
+
+    <button id="analyzeBtn" class="btn-main" disabled>▶ 开始分析</button>
+    <div id="status"></div>
+    <div id="log"></div>
+  </div>
+
+  <!-- 右侧结果区 -->
+  <div id="main">
+    <div id="viewer">
+      <canvas id="cv"></canvas>
+      <div id="empty"><div class="icon">🚚</div><div>选择场景并点击「开始分析」<br>分割点云与尺寸结果将显示在这里</div></div>
+    </div>
+    <div id="hud"></div>
+    <div id="results"></div>
+    <div id="legend"></div>
+    <div id="hint">左键旋转 · 滚轮缩放 · 右键平移</div>
+  </div>
+</div>
+
+<script>
+// ============ 3D 渲染引擎 ============
+const cv = document.getElementById('cv'), ctx = cv.getContext('2d');
+const VIEWER = document.getElementById('viewer');
+let W=0,H=0,DPI=window.devicePixelRatio||1;
+function resize(){
+  const r = VIEWER.getBoundingClientRect();
+  W=r.width;H=r.height;
+  cv.width=W*DPI;cv.height=H*DPI;
+  cv.style.width=W+'px';cv.style.height=H+'px';
+  ctx.setTransform(DPI,0,0,DPI,0,0);
+}
+resize(); addEventListener('resize',resize);
+
+let data=null, cam=null, drag=null, lx=0, ly=0, highlight=-1;
+
+function resetCam(pieces){
+  let xmin=1e9,xmax=-1e9,ymin=1e9,ymax=-1e9,zmin=1e9,zmax=-1e9;
+  for(const t of pieces)for(const p of t.pts){
+    if(p[0]<xmin)xmin=p[0];if(p[0]>xmax)xmax=p[0];
+    if(p[1]<ymin)ymin=p[1];if(p[1]>ymax)ymax=p[1];
+    if(p[2]<zmin)zmin=p[2];if(p[2]>zmax)zmax=p[2];
+  }
+  const center=[(xmin+xmax)/2,(ymin+ymax)/2,(zmin+zmax)/2];
+  const span=Math.max(xmax-xmin,ymax-ymin,zmax-zmin,1);
+  cam={dist:span*0.95,theta:-0.8,phi:1.1,tx:center[0],ty:center[1],tz:center[2],span};
+}
+function camPos(){
+  return [cam.tx+cam.dist*Math.sin(cam.phi)*Math.sin(cam.theta),
+          cam.ty+cam.dist*Math.cos(cam.phi),
+          cam.tz+cam.dist*Math.sin(cam.phi)*Math.cos(cam.theta)];
+}
+function cr(a,b){return[a[1]*b[2]-a[2]*b[1],a[2]*b[0]-a[0]*b[2],a[0]*b[1]-a[1]*b[0]]}
+function dt(a,b){return a[0]*b[0]+a[1]*b[1]+a[2]*b[2]}
+function pr(p){
+  const c=camPos();
+  const f=[cam.tx-c[0],cam.ty-c[1],cam.tz-c[2]],fl=Math.hypot(f[0],f[1],f[2]),fn=[f[0]/fl,f[1]/fl,f[2]/fl];
+  const up=[0,1,0],r=cr(fn,up),rl=Math.hypot(r[0],r[1],r[2])||1e-9,rx=[r[0]/rl,r[1]/rl,r[2]/rl];
+  const uy=cr(rx,fn),ul=Math.hypot(uy[0],uy[1],uy[2])||1e-9,u=[uy[0]/ul,uy[1]/ul,uy[2]/ul];
+  const dd=[p[0]-c[0],p[1]-c[1],p[2]-c[2]];
+  const xc=dt(dd,rx),yc=dt(dd,u),zc=dt(dd,fn);
+  if(zc<=0.01)return null;
+  const s=Math.min(W,H)*0.55;
+  return [W/2+xc/zc*s, H/2-yc/zc*s, zc];
+}
+function render(){
+  ctx.clearRect(0,0,W,H);
+  if(!data||!cam){requestAnimationFrame(render);return}
+  ctx.fillStyle='#0d1117';ctx.fillRect(0,0,W,H);
+  const proj=[];
+  for(let ti=0;ti<data.pieces.length;ti++){
+    const t=data.pieces[ti];
+    const col=t.color;
+    const alpha=(highlight<0||highlight===ti)?1.0:0.10;
+    const bright=(highlight===ti)?1.6:1.0;
+    for(const p of t.pts){
+      const q=pr(p);
+      if(q)proj.push([q[0],q[1],q[2],col[0]*bright,col[1]*bright,col[2]*bright,alpha]);
+    }
+  }
+  proj.sort((a,b)=>b[2]-a[2]);
+  for(const p of proj){
+    ctx.globalAlpha=p[6];
+    ctx.fillStyle='rgb('+(p[3]|0)+','+(p[4]|0)+','+(p[5]|0)+')';
+    ctx.fillRect(p[0],p[1],2.4,2.4);
+  }
+  ctx.globalAlpha=1;
+  requestAnimationFrame(render);
+}
+cv.onmousedown=e=>{drag=e.button;lx=e.clientX;ly=e.clientY;cv.style.cursor='grabbing'};
+addEventListener('mousemove',e=>{
+  if(drag===null)return;
+  const dx=e.clientX-lx,dy=e.clientY-ly;lx=e.clientX;ly=e.clientY;
+  if(drag===0){cam.theta-=dx*0.008;cam.phi-=dy*0.008;cam.phi=Math.max(0.15,Math.min(Math.PI-0.15,cam.phi));}
+  else if(drag===2){const s=cam.dist/cam.span;cam.tx-=dx*0.06*s;cam.ty+=dy*0.06*s;}
+});
+addEventListener('mouseup',()=>{drag=null;cv.style.cursor=''});
+cv.onwheel=e=>{e.preventDefault();cam.dist*=e.deltaY>0?1.1:0.9};
+document.oncontextmenu=e=>e.preventDefault();
+requestAnimationFrame(render);
+
+// ============ 前端逻辑 ============
+const presetsEl=document.getElementById('presets');
+const pathInput=document.getElementById('pathInput');
+const analyzeBtn=document.getElementById('analyzeBtn');
+const statusEl=document.getElementById('status');
+const logEl=document.getElementById('log');
+const hudEl=document.getElementById('hud');
+const resultsEl=document.getElementById('results');
+const legendEl=document.getElementById('legend');
+const hintEl=document.getElementById('hint');
+const emptyEl=document.getElementById('empty');
+
+let presets={}, selectedScene='truck', selectedPath='';
+
+async function loadPresets(){
+  try{
+    const r=await fetch('/api/presets');
+    presets=await r.json();
+    renderPresets();
+  }catch(e){
+    statusEl.textContent='无法连接分析服务, 请确认 analyze_server.py 已启动';
+    statusEl.classList.add('show');
+  }
+}
+function renderPresets(){
+  presetsEl.innerHTML='';
+  for(const [name,p] of Object.entries(presets)){
+    const btn=document.createElement('button');
+    btn.className='preset-btn';
+    btn.innerHTML='<div class="pname">'+name+'</div><div class="ppath">'+p.path+'</div>';
+    btn.onclick=()=>selectPreset(name,p);
+    presetsEl.appendChild(btn);
+  }
+}
+function selectPreset(name,p){
+  selectedScene=p.scene; selectedPath=p.path;
+  pathInput.value=p.path;
+  document.querySelectorAll('.preset-btn').forEach(b=>b.classList.remove('active'));
+  event.currentTarget.classList.add('active');
+  analyzeBtn.disabled=false;
+  statusEl.textContent='已选择: '+name+'\n路径: '+p.path;
+  statusEl.classList.add('show');
+}
+pathInput.addEventListener('input',()=>{
+  selectedPath=pathInput.value.trim();
+  selectedScene=selectedPath.includes('钢筋')||selectedPath.includes('gangjin')||selectedPath.includes('工字钢')?'gangjin':'truck';
+  document.querySelectorAll('.preset-btn').forEach(b=>b.classList.remove('active'));
+  analyzeBtn.disabled=!selectedPath;
+});
+analyzeBtn.onclick=runAnalyze;
+
+async function runAnalyze(){
+  if(!selectedPath){
+    statusEl.textContent='请先选择场景或输入文件路径';
+    return;
+  }
+  analyzeBtn.disabled=true;
+  analyzeBtn.classList.add('busy');
+  analyzeBtn.textContent='⏳ 分析中...';
+  statusEl.textContent='正在读取点云并分析, 请稍候...';
+  statusEl.classList.add('show');
+  logEl.classList.remove('show');
+  resultsEl.classList.remove('show');
+  legendEl.classList.remove('show');
+  hudEl.classList.remove('show');
+  hintEl.classList.remove('show');
+  emptyEl.style.display='none';
+
+  try{
+    const r=await fetch('/api/analyze',{
+      method:'POST',
+      headers:{'Content-Type':'application/json'},
+      body:JSON.stringify({path:selectedPath,scene:selectedScene})
+    });
+    const res=await r.json();
+    if(!r.ok){
+      statusEl.textContent='❌ 分析失败: '+(res.error||r.status);
+      logEl.textContent=(res.traceback||'')+'\n'+(res.log||[]).join('\n');
+      logEl.classList.add('show');
+      return;
+    }
+    if(res.error){
+      statusEl.textContent='❌ '+res.error;
+      return;
+    }
+    // 成功
+    showResult(res);
+  }catch(e){
+    statusEl.textContent='❌ 请求失败: '+e.message;
+  }finally{
+    analyzeBtn.disabled=false;
+    analyzeBtn.classList.remove('busy');
+    analyzeBtn.textContent='▶ 开始分析';
+  }
+}
+
+function showResult(res){
+  statusEl.textContent='✅ 分析完成: '+res.scene;
+  logEl.textContent=(res.log||[]).join('\n');
+  logEl.classList.add('show');
+
+  // 3D 数据
+  data={pieces:res.pieces||[]};
+  resetCam(data.pieces);
+  emptyEl.style.display='none';
+  hudEl.classList.add('show');
+  legendEl.classList.add('show');
+  hintEl.classList.add('show');
+
+  // HUD
+  let hudHtml='<h2>'+res.scene+'</h2><div class="kpi">';
+  if(res.cargo_dims){
+    hudHtml+='货物整体: <b>'+res.cargo_dims.length_m+' × '+res.cargo_dims.width_m+' × '+res.cargo_dims.height_m+' m</b>';
+  }
+  if(res.cargo_overall){
+    hudHtml+='货物整体: <b>'+res.cargo_overall.length_m+' × '+res.cargo_overall.width_m+' × '+res.cargo_overall.height_m+' m</b>';
+  }
+  if(res.n_pieces)hudHtml+='<br>货物件数: <b>'+res.n_pieces+'</b>';
+  if(res.arrangement)hudHtml+='<br>排列: <b>'+res.arrangement+'</b>';
+  if(res.head)hudHtml+='<br>车头: ('+res.head[0]+', '+res.head[1]+')';
+  hudHtml+='</div>';
+  hudEl.innerHTML=hudHtml;
+
+  // 图例 (货物在前, 货车在后)
+  let legHtml='';
+  const truckItems=[]; const cargoItems=[];
+  for(const t of res.pieces||[]){
+    const isTruck=(t.name==='车头'||t.name==='车身'||t.name.indexOf('货车')>=0);
+    const item='<div class="item"><span class="sw" style="background:rgb('+t.color+')"></span>'+t.name
+      +(t.L!==undefined&&t.L!==null?(' <span style="color:#8b949e">'+t.L+'×'+t.W+'×'+t.H+'m</span>'):'')
+      +(t.n!==undefined?(' <span style="color:#484f58;font-size:10px">'+t.n+'点</span>'):'')
+      +'</div>';
+    if(isTruck) truckItems.push(item); else cargoItems.push(item);
+  }
+  legHtml+=cargoItems.join('')+(truckItems.length?('<div style="margin:8px 0 4px;color:#6e7681;font-size:11px">—— 货车 ——</div>'+truckItems.join('')):'');
+  legendEl.innerHTML=legHtml;
+
+  // 尺寸表 (dims_rows 优先; 24件用紧凑表格, 6件用宽表)
+  const rows=res.dims_rows||[];
+  if(rows.length){
+    const isMany=rows.length>10;
+    let tbl;
+    if(isMany){
+      // 多件: 每行一件, 分两栏 (件名 | 长×宽×高)
+      tbl='<table><tr><th>件</th><th>长(m)</th><th>宽(m)</th><th>高(m)</th></tr>'
+        +rows.map(r=>'<tr><td class="pcell">'+r.name+'</td><td class="num">'+r.L+'</td><td class="num">'+r.W+'</td><td class="num">'+r.H+'</td></tr>').join('')
+        +'</table>';
+    }else{
+      // 少件: 横排
+      let th='<th></th>',tr1='',tr2='',tr3='';
+      for(const r of rows){
+        th+='<th>'+r.name+'</th>';
+        tr1+='<td class="num">'+r.L+'</td>';
+        tr2+='<td class="num">'+r.W+'</td>';
+        tr3+='<td class="num">'+r.H+'</td>';
+      }
+      tbl='<table><tr>'+th+'</tr><tr><th>长(m)</th>'+tr1+'</tr><tr><th>宽(m)</th>'+tr2+'</tr><tr><th>高(m)</th>'+tr3+'</tr></table>';
+    }
+    resultsEl.innerHTML='<h2>📐 货物尺寸 (长×宽×高)</h2>'+tbl;
+    resultsEl.classList.add('show');
+  }
+}
+
+// 启动
+loadPresets();
+</script>
+</body>
+</html>

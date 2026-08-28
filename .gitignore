@@ -1,0 +1,82 @@
+# Python
+__pycache__/
+*.pyc
+*.pyo
+*.pyd
+.Python
+*.egg-info/
+.eggs/
+build/
+dist/
+.pytest_cache/
+.mypy_cache/
+.ruff_cache/
+
+# 虚拟环境
+venv/
+.venv/
+env/
+
+# 大点云 / 临时文件
+*.las
+*.laz
+*.ply
+*.npy
+*.npz
+*.tmp
+_tmp_*
+_*.npy
+
+# 输出大文件 (JSON/HTML/PNG含点云, 体积大不入库)
+output/viewer_*.html
+output/*.json
+output/*.ply
+output/*.png
+output/*_topview.png
+output/*_sideview.png
+output/_placeholder
+output/v6_*.json
+output/full_scene_data.json
+output/detect_*.json
+output/target_*.json
+output/truck_*.json
+output/gangjin_*.json
+output/precise_*.json
+output/clean_*.json
+output/bay_*.json
+output/载货车_*.json
+output/载货车_*topview.png
+output/载货车_*sideview.png
+output/钢筋_*topview.png
+output/钢筋_*scene_topview.png
+output/bigbags*.json
+output/cargo_*.png
+output/cargo_*.json
+output/V5_*.ply
+output/baseline_stats.txt
+output/cargo_zone_info.json
+output/V5_载货车3D.ply
+output/载货车_v2_overview.png
+output/载货车_result.json
+output/载货车_result_*.json
+
+# 视图数据
+review/
+
+# OS
+.DS_Store
+Thumbs.db
+$RECYCLE.BIN/
+
+# IDE
+.vscode/
+.idea/
+*.swp
+*.swo
+
+# Claude 临时文件
+.claude/
+
+# 缓存日志
+*.log
+*.pyc

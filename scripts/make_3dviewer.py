@@ -1,0 +1,148 @@
+# -*- coding: utf-8 -*-
+"""make_3dviewer.py — 生成任意场景的 3D 真彩色查看器 (可旋转, 用于人工定位货车).
+输入: 点云文件. 输出: viewer_3d_<name>.html (单文件, 双击即用)."""
+import numpy as np
+import laspy
+import os
+import json
+import re
+import subprocess
+import tempfile
+
+
+def build_scene_viewer(las_in, out_dir):
+    name = os.path.splitext(os.path.basename(las_in))[0]
+    las = laspy.read(las_in)
+    pts = np.column_stack([las.x, las.y, las.z])
+    rgb = np.column_stack([las.red, las.green, las.blue]) / 65535.0
+
+    # 下采样 10cm
+    comb = (np.floor(pts / 0.1).astype(np.int64) * np.array([10000000, 10000, 1])).sum(1)
+    _, idx = np.unique(comb, return_index=True)
+    ds = pts[idx]
+    ds_rgb = rgb[idx]
+    print(f"{name}: {len(ds):,} pts (10cm)")
+
+    # 抽稀到 15 万点 (浏览器能扛)
+    if len(ds) > 150000:
+        rng = np.random.RandomState(42)
+        sel = rng.choice(len(ds), 150000, replace=False)
+        ds = ds[sel]
+        ds_rgb = ds_rgb[sel]
+    print(f"抽稀后: {len(ds):,} pts")
+
+    data = {"scene": name, "pts": ds.tolist(), "rgb": ds_rgb.tolist()}
+    data_json = json.dumps(data, ensure_ascii=False, separators=(',', ':'))
+
+    html = """<!DOCTYPE html>
+<html lang="zh">
+<head>
+<meta charset="UTF-8">
+<title>__SCENE__ 3D查看</title>
+<style>
+  html,body{margin:0;padding:0;overflow:hidden;background:#0d1117;font-family:"Microsoft YaHei","PingFang SC",sans-serif}
+  #app{position:fixed;inset:0}canvas{display:block}
+  #hud{position:fixed;top:12px;left:12px;z-index:10;background:rgba(13,17,23,.9);border:1px solid #30363d;border-radius:10px;padding:10px 14px;color:#e6edf3;font-size:13px;line-height:1.6;max-width:260px;box-shadow:0 4px 20px rgba(0,0,0,.4)}
+  #hud h2{margin:0 0 4px;font-size:14px;color:#58a6ff}
+  #controls{position:fixed;bottom:12px;left:50%;transform:translateX(-50%);z-index:10;background:rgba(13,17,23,.9);border:1px solid #30363d;border-radius:8px;padding:6px 12px;color:#8b949e;font-size:12px;display:flex;gap:14px;align-items:center}
+  button{background:#21262d;color:#e6edf3;border:1px solid #30363d;border-radius:6px;padding:3px 10px;cursor:pointer;font-size:12px}
+  button:hover{background:#30363d}
+  #loading{position:fixed;inset:0;display:flex;align-items:center;justify-content:center;background:#0d1117;color:#58a6ff;font-size:16px;z-index:100}
+</style>
+</head>
+<body>
+<div id="loading">正在加载…</div>
+<canvas id="app"></canvas>
+<div id="hud"><h2>📍 __SCENE__</h2>
+  <div style="color:#8b949e">旋转查找货车位置, 记下坐标告诉我</div>
+</div>
+<div id="controls">
+  <span>🖱 左键旋转 · 滚轮缩放 · 右键平移</span>
+  <button id="btnReset">重置</button>
+  <button id="btnAuto">自动旋转</button>
+</div>
+<script>
+const DATA=__DATA__;
+const canvas=document.getElementById('app'),ctx=canvas.getContext('2d');
+let W=innerWidth,H=innerHeight;canvas.width=W;canvas.height=H;
+addEventListener('resize',()=>{W=canvas.width=innerWidth;H=canvas.height=innerHeight});
+let xmin=1e9,xmax=-1e9,ymin=1e9,ymax=-1e9,zmin=1e9,zmax=-1e9;
+for(const p of DATA.pts){if(p[0]<xmin)xmin=p[0];if(p[0]>xmax)xmax=p[0];if(p[1]<ymin)ymin=p[1];if(p[1]>ymax)ymax=p[1];if(p[2]<zmin)zmin=p[2];if(p[2]>zmax)zmax=p[2];}
+const center=[(xmin+xmax)/2,(ymin+ymax)/2,(zmin+zmax)/2],span=Math.max(xmax-xmin,ymax-ymin,zmax-zmin,1);
+let cam={dist:span*0.95,theta:-0.7,phi:1.1,tx:center[0],ty:center[1],tz:center[2]};
+let autoRotate=false,dragging=null,lastX=0,lastY=0;
+function camPos(){return[cam.tx+cam.dist*Math.sin(cam.phi)*Math.sin(cam.theta),cam.ty+cam.dist*Math.cos(cam.phi),cam.tz+cam.dist*Math.sin(cam.phi)*Math.cos(cam.theta)]}
+function cross(a,b){return[a[1]*b[2]-a[2]*b[1],a[2]*b[0]-a[0]*b[2],a[0]*b[1]-a[1]*b[0]]}
+function dot(a,b){return a[0]*b[0]+a[1]*b[1]+a[2]*b[2]}
+function project(p){
+  const[cx,cy,cz]=camPos();
+  const f=[cam.tx-cx,cam.ty-cy,cam.tz-cz],fl=Math.hypot(f[0],f[1],f[2]),fn=f.map(v=>v/fl);
+  const up=[0,1,0],r=cross(fn,up),rl=Math.hypot(r[0],r[1],r[2]),rx=r.map(v=>v/rl);
+  const uy=cross(rx,fn),ul=Math.hypot(uy[0],uy[1],uy[2]),u=uy.map(v=>v/ul);
+  const d=[p[0]-cx,p[1]-cy,p[2]-cz];
+  const xc=dot(d,rx),yc=dot(d,u),zc=dot(d,fn);
+  if(zc<=0.01)return null;
+  const s=Math.min(W,H)*0.6;
+  return[W/2+xc/zc*s,H/2-yc/zc*s,zc];
+}
+function render(){
+  ctx.clearRect(0,0,W,H);
+  const g=ctx.createLinearGradient(0,0,0,H);g.addColorStop(0,'#0d1117');g.addColorStop(1,'#161b22');
+  ctx.fillStyle=g;ctx.fillRect(0,0,W,H);
+  if(autoRotate)cam.theta+=0.004;
+  const proj=[];
+  for(let i=0;i<DATA.pts.length;i++){
+    const pr=project(DATA.pts[i]);if(!pr)continue;
+    proj.push([pr[0],pr[1],pr[2],DATA.rgb[i][0]*255,DATA.rgb[i][1]*255,DATA.rgb[i][2]*255]);
+  }
+  proj.sort((a,b)=>b[2]-a[2]);
+  ctx.globalAlpha=0.9;
+  for(const p of proj){
+    ctx.fillStyle=`rgb(${p[3]|0},${p[4]|0},${p[5]|0})`;
+    ctx.fillRect(p[0],p[1],2,2);
+  }
+  ctx.globalAlpha=1;
+  requestAnimationFrame(render);
+}
+canvas.onmousedown=e=>{dragging=e.button;lastX=e.clientX;lastY=e.clientY};
+addEventListener('mousemove',e=>{
+  if(dragging===null)return;
+  const dx=e.clientX-lastX,dy=e.clientY-lastY;lastX=e.clientX;lastY=e.clientY;
+  if(dragging===0){cam.theta-=dx*0.008;cam.phi-=dy*0.008;cam.phi=Math.max(0.15,Math.min(Math.PI-0.15,cam.phi));}
+  else if(dragging===2){cam.tx+=dx*0.06*cam.dist/span;cam.ty-=dy*0.06*cam.dist/span;}
+});
+addEventListener('mouseup',()=>dragging=null);
+canvas.onwheel=e=>{e.preventDefault();cam.dist*=e.deltaY>0?1.1:0.9;cam.dist=Math.max(span*0.05,Math.min(span*5,cam.dist));};
+document.oncontextmenu=e=>e.preventDefault();
+btnReset.onclick=()=>{cam={dist:span*0.95,theta:-0.7,phi:1.1,tx:center[0],ty:center[1],tz:center[2]};};
+btnAuto.onclick=()=>autoRotate=!autoRotate;
+document.getElementById('loading').style.display='none';
+requestAnimationFrame(render);
+</script>
+</body>
+</html>
+"""
+    html = html.replace('__SCENE__', name).replace('__DATA__', data_json)
+    outp = os.path.join(out_dir, f"viewer_3d_{name}.html")
+    with open(outp, 'w', encoding='utf-8') as f:
+        f.write(html)
+    size = os.path.getsize(outp)/1024/1024
+    print(f"输出 -> {outp} ({size:.2f} MB)")
+
+    # JS 校验
+    m = re.search(r'<script>(.*?)</script>', html, re.DOTALL)
+    with tempfile.NamedTemporaryFile('w', suffix='.js', delete=False, encoding='utf-8') as tf:
+        tf.write(m.group(1))
+        j2 = tf.name
+    r = subprocess.run(['node','--check',j2], capture_output=True, text=True, timeout=20)
+    print("JS:", "OK" if r.returncode==0 else r.stderr[:200])
+    os.unlink(j2)
+    return outp
+
+
+if __name__ == '__main__':
+    import sys
+    las_in = sys.argv[1] if len(sys.argv) > 1 else None
+    out_dir = sys.argv[2] if len(sys.argv) > 2 else r'C:\code\coding-test\measure_demo\output'
+    if las_in:
+        build_scene_viewer(las_in, out_dir)
